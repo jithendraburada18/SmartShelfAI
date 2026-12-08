@@ -14,6 +14,8 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 IST_ZONE = ZoneInfo("Asia/Kolkata")
 
 PRODUCTION_VERCEL_ORIGIN = "https://smart-shelf-ai-ruddy.vercel.app"
+PREVIEW_VERCEL_ORIGIN = "https://smart-shelf-66fzxh3i4-qwer-2ccd.vercel.app"
+VERCEL_ORIGINS = (PRODUCTION_VERCEL_ORIGIN, PREVIEW_VERCEL_ORIGIN)
 DEFAULT_LOCAL_ORIGINS = (
     "http://localhost:5173",
     "http://127.0.0.1:5173",
@@ -65,8 +67,9 @@ def parse_cors_origins(raw: str) -> List[str]:
         for local_origin in DEFAULT_LOCAL_ORIGINS:
             _add(local_origin)
 
-    # Always ensure the production Vercel frontend origin is permitted
-    _add(PRODUCTION_VERCEL_ORIGIN)
+    # Always ensure the production and preview Vercel frontend origins are permitted
+    for vercel_origin in VERCEL_ORIGINS:
+        _add(vercel_origin)
     return cleaned
 
 
@@ -85,7 +88,7 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
     hf_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
-    cors_origins: str = ",".join((*DEFAULT_LOCAL_ORIGINS, PRODUCTION_VERCEL_ORIGIN))
+    cors_origins: str = ",".join((*DEFAULT_LOCAL_ORIGINS, *VERCEL_ORIGINS))
 
     model_config = SettingsConfigDict(
         env_file=str(BACKEND_DIR / ".env"),

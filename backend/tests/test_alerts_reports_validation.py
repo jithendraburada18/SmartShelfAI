@@ -50,7 +50,11 @@ def test_input_validation_errors(client: TestClient) -> None:
 
 
 def test_cors_origin_parsing_and_preflight_headers(client: TestClient) -> None:
-    from app.config import PRODUCTION_VERCEL_ORIGIN, parse_cors_origins
+    from app.config import (
+        PREVIEW_VERCEL_ORIGIN,
+        PRODUCTION_VERCEL_ORIGIN,
+        parse_cors_origins,
+    )
 
     # Comma-separated, whitespace, quotes, trailing slashes, and wildcard rejection
     parsed = parse_cors_origins(
@@ -58,37 +62,39 @@ def test_cors_origin_parsing_and_preflight_headers(client: TestClient) -> None:
     )
     assert "*" not in parsed
     assert PRODUCTION_VERCEL_ORIGIN in parsed
+    assert PREVIEW_VERCEL_ORIGIN in parsed
     assert "http://localhost:5173" in parsed
 
     # JSON-array format
     json_parsed = parse_cors_origins('["https://smart-shelf-ai-ruddy.vercel.app/"]')
     assert PRODUCTION_VERCEL_ORIGIN in json_parsed
+    assert PREVIEW_VERCEL_ORIGIN in json_parsed
 
-    # GET /health with exact Vercel production origin
-    health_res = client.get("/health", headers={"Origin": PRODUCTION_VERCEL_ORIGIN})
-    assert health_res.status_code == 200
-    assert health_res.headers.get("access-control-allow-origin") == PRODUCTION_VERCEL_ORIGIN
-    assert health_res.headers.get("access-control-allow-credentials") == "true"
+    # GET /health and OPTIONS preflight for both production and preview Vercel origins
+    for origin in (PRODUCTION_VERCEL_ORIGIN, PREVIEW_VERCEL_ORIGIN):
+        health_res = client.get("/health", headers={"Origin": origin})
+        assert health_res.status_code == 200
+        assert health_res.headers.get("access-control-allow-origin") == origin
+        assert health_res.headers.get("access-control-allow-credentials") == "true"
 
-    # OPTIONS preflight across API routes
-    for path, method in (
-        ("/api/alerts", "GET"),
-        ("/api/products", "POST"),
-        ("/api/inventory/batches/1", "PUT"),
-        ("/api/recipes/combos/1", "PATCH"),
-    ):
-        pre = client.options(
-            path,
-            headers={
-                "Origin": PRODUCTION_VERCEL_ORIGIN,
-                "Access-Control-Request-Method": method,
-                "Access-Control-Request-Headers": "content-type",
-            },
-        )
-        assert pre.status_code == 200
-        assert pre.headers.get("access-control-allow-origin") == PRODUCTION_VERCEL_ORIGIN
-        assert pre.headers.get("access-control-allow-credentials") == "true"
-        assert method in (pre.headers.get("access-control-allow-methods") or "")
+        for path, method in (
+            ("/api/alerts", "GET"),
+            ("/api/products", "POST"),
+            ("/api/inventory/batches/1", "PUT"),
+            ("/api/recipes/combos/1", "PATCH"),
+        ):
+            pre = client.options(
+                path,
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": method,
+                    "Access-Control-Request-Headers": "content-type",
+                },
+            )
+            assert pre.status_code == 200
+            assert pre.headers.get("access-control-allow-origin") == origin
+            assert pre.headers.get("access-control-allow-credentials") == "true"
+            assert method in (pre.headers.get("access-control-allow-methods") or "")
 
     # Untrusted origin must be rejected (no wildcard)
     bad_pre = client.options(
