@@ -1,0 +1,26 @@
+"""Module 10: Reports and Analytics routes."""
+
+import sqlite3
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import PlainTextResponse
+
+from app.deps import get_db
+from app.services import report_service
+
+router = APIRouter(prefix="/api/reports", tags=["Reports & Analytics"])
+
+
+@router.get("/overview")
+def get_overview(conn: sqlite3.Connection = Depends(get_db)) -> dict:
+    return report_service.get_overview_report(conn)
+
+
+@router.get("/export/inventory.csv", response_class=PlainTextResponse)
+def export_inventory_csv(conn: sqlite3.Connection = Depends(get_db)) -> PlainTextResponse:
+    csv_text = report_service.export_inventory_csv(conn)
+    return PlainTextResponse(
+        content=csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=smartshelf_inventory.csv"},
+    )
