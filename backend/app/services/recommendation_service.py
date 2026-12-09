@@ -14,23 +14,26 @@ from app.services.recipe_service import list_recipes
 
 def generate_recommendations(
     conn: sqlite3.Connection,
+    store_id: int,
     product_id: Optional[int] = None,
     query: Optional[str] = None,
     limit: int = 6,
 ) -> Dict[str, Any]:
-    products = list_products(conn)
+    products = list_products(conn, store_id=store_id)
     product_by_id = {p["id"]: p for p in products}
     product_by_name = {p["name"]: p for p in products}
 
-    expiry_report = get_expiry_and_wastage(conn, warning_days=3)
+    expiry_report = get_expiry_and_wastage(conn, store_id=store_id, warning_days=3)
     urgent_by_pid: Dict[int, Dict[str, Any]] = {}
     for b in expiry_report["near_expiry_batches"] + expiry_report["expired_batches"]:
         pid = b["product_id"]
         if pid not in urgent_by_pid or b["days_until_expiry"] < urgent_by_pid[pid]["days_until_expiry"]:
             urgent_by_pid[pid] = b
 
-    mba = run_market_basket_analysis(conn, algorithm="fpgrowth", min_support=0.12, min_confidence=0.45)
-    recipes = list_recipes(conn)
+    mba = run_market_basket_analysis(
+        conn, store_id=store_id, algorithm="fpgrowth", min_support=0.12, min_confidence=0.45
+    )
+    recipes = list_recipes(conn, store_id=store_id)
 
     # Score candidate products
     scores: Dict[int, float] = {p["id"]: 0.0 for p in products}

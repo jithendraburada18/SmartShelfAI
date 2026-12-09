@@ -206,3 +206,43 @@ class AgentWorkflowRequest(BaseModel):
 # --- Module 9: Alerts & Notifications ---
 class AlertStatusUpdate(BaseModel):
     status: Literal["active", "acknowledged", "resolved"]
+
+
+# --- Module 11: Authentication & Multi-Store Accounts ---
+class AuthRegisterRequest(BaseModel):
+    full_name: str = Field(default="", max_length=120)
+    store_name: str = Field(..., min_length=2, max_length=120)
+    address: str = Field(default="", max_length=250)
+    contact_number: str = Field(default="", max_length=32)
+
+
+class StoreUpdateRequest(BaseModel):
+    store_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    address: Optional[str] = Field(default=None, max_length=250)
+    contact_number: Optional[str] = Field(default=None, max_length=32)
+
+
+class UserOut(BaseModel):
+    id: int
+    firebase_uid: str
+    email: str
+    full_name: str
+    photo_url: str = ""
+    created_at: str
+
+
+class StoreOut(BaseModel):
+    id: int
+    store_name: str
+    address: str = ""
+    contact_number: str = ""
+    owner_user_id: int
+    role: str = "owner"
+    is_default: bool = False
+    created_at: str
+
+
+class AuthSessionOut(BaseModel):
+    user: UserOut
+    store: Optional[StoreOut] = None
+    needs_store_setup: bool = False

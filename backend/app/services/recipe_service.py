@@ -1,4 +1,4 @@
-"""Module 4: Recipe Database CRUD and Ingredient Pairing service."""
+"""Module 4: Recipe Database CRUD and Ingredient Pairing service (tenant-isolated)."""
 
 import json
 import sqlite3
@@ -11,9 +11,10 @@ from app.schemas import RecipeCreate, RecipeIngredientIn, RecipeUpdate
 
 def _validate_recipe_products(
     conn: sqlite3.Connection,
+    store_id: int,
     ingredients: List[RecipeIngredientIn],
 ) -> None:
-    """Verify all primary and alternative ingredient product IDs exist."""
+    """Verify all primary and alternative ingredient product IDs belong to the current store."""
     all_ids = []
     for ing in ingredients:
         all_ids.append(ing.product_id)
@@ -23,8 +24,8 @@ def _validate_recipe_products(
         return
     placeholders = ",".join("?" for _ in unique_ids)
     found = conn.execute(
-        f"SELECT id FROM products WHERE id IN ({placeholders})",
-        unique_ids,
+        f"SELECT id FROM products WHERE store_id = ? AND id IN ({placeholders})",
+        [store_id, *unique_ids],
     ).fetchall()
     found_ids = {r["id"] for r in found}
     missing = [pid for pid in unique_ids if pid not in found_ids]
@@ -73,18 +74,24 @@ def _insert_recipe_ingredients(
 
 def list_recipes(
     conn: sqlite3.Connection,
+    store_id: int,
     product_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
-    recipes = conn.execute("SELECT * FROM recipes ORDER BY name ASC").fetchall()
+    recipes = conn.execute(
+        "SELECT * FROM recipes WHERE store_id = ? ORDER BY name ASC",
+        (store_id,),
+    ).fetchall()
     product_lookup = {
         r["id"]: dict(r)
         for r in conn.execute(
             """
             SELECT
                 p.id, p.name, p.sku, p.unit_price, p.cost_price, p.unit,
-                COALESCE((SELECT SUM(b.quantity) FROM batches b WHERE b.product_id = p.id), 0) AS available_stock
+                COALESCE((SELECT SUM(b.quantity) FROM batches b WHERE b.product_id = p.id AND b.store_id = p.store_id), 0) AS available_stock
             FROM products p
-            """
+            WHERE p.store_id = ?
+            """,
+            (store_id,),
         ).fetchall()
     }
     results: List[Dict[str, Any]] = []
@@ -102,13 +109,13 @@ def list_recipes(
                 p.sku AS product_sku,
                 p.unit_price,
                 p.cost_price,
-                COALESCE((SELECT SUM(b.quantity) FROM batches b WHERE b.product_id = p.id), 0) AS available_stock
+                COALESCE((SELECT SUM(b.quantity) FROM batches b WHERE b.product_id = p.id AND b.store_id = p.store_id), 0) AS available_stock
             FROM recipe_ingredients ri
-            JOIN products p ON p.id = ri.product_id
+            JOIN products p ON p.id = ri.product_id AND p.store_id = ?
             WHERE ri.recipe_id = ?
             ORDER BY ri.is_optional ASC, p.name ASC
             """,
-            (rec["id"],),
+            (store_id, rec["id"]),
         ).fetchall()
 
         ingredients = []
@@ -173,8 +180,8 @@ def list_recipes(
     return results
 
 
-def get_recipe(conn: sqlite3.Connection, recipe_id: int) -> Dict[str, Any]:
-    matches = [r for r in list_recipes(conn) if r["id"] == recipe_id]
+def get_recipe(conn: sqlite3.Connection, store_id: int, recipe_id: int) -> Dict[str, Any]:
+    matches = [r for r in list_recipes(conn, store_id=store_id) if r["id"] == recipe_id]
     if not matches:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -183,10 +190,14 @@ def get_recipe(conn: sqlite3.Connection, recipe_id: int) -> Dict[str, Any]:
     return matches[0]
 
 
-def create_recipe(conn: sqlite3.Connection, payload: RecipeCreate) -> Dict[str, Any]:
+def create_recipe(
+    conn: sqlite3.Connection,
+    store_id: int,
+    payload: RecipeCreate,
+) -> Dict[str, Any]:
     existing = conn.execute(
-        "SELECT id FROM recipes WHERE LOWER(name) = LOWER(?)",
-        (payload.name.strip(),),
+        "SELECT id FROM recipes WHERE store_id = ? AND LOWER(name) = LOWER(?)",
+        (store_id, payload.name.strip()),
     ).fetchone()
     if existing:
         raise HTTPException(
@@ -194,14 +205,15 @@ def create_recipe(conn: sqlite3.Connection, payload: RecipeCreate) -> Dict[str, 
             detail=f"Recipe '{payload.name}' already exists",
         )
 
-    _validate_recipe_products(conn, payload.ingredients)
+    _validate_recipe_products(conn, store_id, payload.ingredients)
 
     cur = conn.execute(
         """
-        INSERT INTO recipes (name, cuisine, prep_time_minutes, description, instructions)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO recipes (store_id, name, cuisine, prep_time_minutes, description, instructions)
+        VALUES (?, ?, ?, ?, ?, ?)
         """,
         (
+            store_id,
             payload.name.strip(),
             payload.cuisine.strip(),
             payload.prep_time_minutes,
@@ -213,22 +225,23 @@ def create_recipe(conn: sqlite3.Connection, payload: RecipeCreate) -> Dict[str, 
     _insert_recipe_ingredients(conn, recipe_id, payload.ingredients)
 
     conn.commit()
-    return get_recipe(conn, recipe_id)
+    return get_recipe(conn, store_id, recipe_id)
 
 
 def update_recipe(
     conn: sqlite3.Connection,
+    store_id: int,
     recipe_id: int,
     payload: RecipeUpdate,
 ) -> Dict[str, Any]:
-    get_recipe(conn, recipe_id)
+    get_recipe(conn, store_id, recipe_id)
     updates = payload.model_dump(exclude_unset=True)
 
     if "name" in updates and updates["name"] is not None:
         trimmed = updates["name"].strip()
         dup = conn.execute(
-            "SELECT id FROM recipes WHERE LOWER(name) = LOWER(?) AND id != ?",
-            (trimmed, recipe_id),
+            "SELECT id FROM recipes WHERE store_id = ? AND LOWER(name) = LOWER(?) AND id != ?",
+            (store_id, trimmed, recipe_id),
         ).fetchone()
         if dup:
             raise HTTPException(
@@ -243,35 +256,36 @@ def update_recipe(
             if text_col in updates and updates[text_col] is not None:
                 updates[text_col] = updates[text_col].strip()
         set_clauses = [f"{col} = ?" for col in updates.keys()]
-        values = list(updates.values()) + [recipe_id]
+        values = list(updates.values()) + [recipe_id, store_id]
         conn.execute(
-            f"UPDATE recipes SET {', '.join(set_clauses)} WHERE id = ?",
+            f"UPDATE recipes SET {', '.join(set_clauses)} WHERE id = ? AND store_id = ?",
             values,
         )
 
     if ingredients_update is not None and payload.ingredients is not None:
-        _validate_recipe_products(conn, payload.ingredients)
+        _validate_recipe_products(conn, store_id, payload.ingredients)
         conn.execute("DELETE FROM recipe_ingredients WHERE recipe_id = ?", (recipe_id,))
         _insert_recipe_ingredients(conn, recipe_id, payload.ingredients)
 
     conn.commit()
-    return get_recipe(conn, recipe_id)
+    return get_recipe(conn, store_id, recipe_id)
 
 
-def delete_recipe(conn: sqlite3.Connection, recipe_id: int) -> Dict[str, Any]:
-    rec = get_recipe(conn, recipe_id)
-    conn.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
+def delete_recipe(conn: sqlite3.Connection, store_id: int, recipe_id: int) -> Dict[str, Any]:
+    rec = get_recipe(conn, store_id, recipe_id)
+    conn.execute("DELETE FROM recipes WHERE id = ? AND store_id = ?", (recipe_id, store_id))
     conn.commit()
     return {"deleted": True, "id": recipe_id, "name": rec["name"]}
 
 
 def get_recipe_pairings_for_product(
     conn: sqlite3.Connection,
+    store_id: int,
     product_id: int,
 ) -> Dict[str, Any]:
     prod = conn.execute(
-        "SELECT id, name, sku FROM products WHERE id = ?",
-        (product_id,),
+        "SELECT id, name, sku FROM products WHERE id = ? AND store_id = ?",
+        (product_id, store_id),
     ).fetchone()
     if not prod:
         raise HTTPException(
@@ -279,7 +293,7 @@ def get_recipe_pairings_for_product(
             detail=f"Product {product_id} not found",
         )
 
-    matching_recipes = list_recipes(conn, product_id=product_id)
+    matching_recipes = list_recipes(conn, store_id=store_id, product_id=product_id)
     paired_items: Dict[int, Dict[str, Any]] = {}
     for rec in matching_recipes:
         for ing in rec["ingredients"]:

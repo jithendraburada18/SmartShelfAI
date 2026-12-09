@@ -79,6 +79,7 @@ def _batch_sort_key(batch: Dict[str, Any]) -> Tuple[int, int, float, str, str]:
 
 def list_batches(
     conn: sqlite3.Connection,
+    store_id: int,
     product_id: Optional[int] = None,
     include_empty: bool = False,
 ) -> List[Dict[str, Any]]:
@@ -92,10 +93,10 @@ def list_batches(
             p.unit_price AS selling_price,
             p.cost_price AS purchase_cost
         FROM batches b
-        JOIN products p ON p.id = b.product_id
-        WHERE 1 = 1
+        JOIN products p ON p.id = b.product_id AND p.store_id = b.store_id
+        WHERE b.store_id = ?
     """
-    params: List[Any] = []
+    params: List[Any] = [store_id]
     if product_id is not None:
         query += " AND b.product_id = ?"
         params.append(product_id)
@@ -108,7 +109,7 @@ def list_batches(
     return enriched
 
 
-def get_batch(conn: sqlite3.Connection, batch_id: int) -> Dict[str, Any]:
+def get_batch(conn: sqlite3.Connection, store_id: int, batch_id: int) -> Dict[str, Any]:
     row = conn.execute(
         """
         SELECT
@@ -120,10 +121,10 @@ def get_batch(conn: sqlite3.Connection, batch_id: int) -> Dict[str, Any]:
             p.unit_price AS selling_price,
             p.cost_price AS purchase_cost
         FROM batches b
-        JOIN products p ON p.id = b.product_id
-        WHERE b.id = ?
+        JOIN products p ON p.id = b.product_id AND p.store_id = b.store_id
+        WHERE b.id = ? AND b.store_id = ?
         """,
-        (batch_id,),
+        (batch_id, store_id),
     ).fetchone()
     if not row:
         raise HTTPException(
@@ -133,10 +134,14 @@ def get_batch(conn: sqlite3.Connection, batch_id: int) -> Dict[str, Any]:
     return _enrich_batch(row)
 
 
-def create_batch(conn: sqlite3.Connection, payload: BatchCreate) -> Dict[str, Any]:
+def create_batch(
+    conn: sqlite3.Connection,
+    store_id: int,
+    payload: BatchCreate,
+) -> Dict[str, Any]:
     product = conn.execute(
-        "SELECT id, cost_price FROM products WHERE id = ?",
-        (payload.product_id,),
+        "SELECT id, cost_price FROM products WHERE id = ? AND store_id = ?",
+        (payload.product_id, store_id),
     ).fetchone()
     if not product:
         raise HTTPException(
@@ -145,8 +150,8 @@ def create_batch(conn: sqlite3.Connection, payload: BatchCreate) -> Dict[str, An
         )
 
     existing = conn.execute(
-        "SELECT id FROM batches WHERE LOWER(batch_code) = LOWER(?)",
-        (payload.batch_code.strip(),),
+        "SELECT id FROM batches WHERE store_id = ? AND LOWER(batch_code) = LOWER(?)",
+        (store_id, payload.batch_code.strip()),
     ).fetchone()
     if existing:
         raise HTTPException(
@@ -163,11 +168,12 @@ def create_batch(conn: sqlite3.Connection, payload: BatchCreate) -> Dict[str, An
     cur = conn.execute(
         """
         INSERT INTO batches (
-            product_id, batch_code, manufacturer_batch_number, quantity, initial_quantity,
+            store_id, product_id, batch_code, manufacturer_batch_number, quantity, initial_quantity,
             manufacturing_date, arrival_date, expiry_date, supplier, cost_per_unit, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
+            store_id,
             payload.product_id,
             payload.batch_code.strip().upper(),
             payload.manufacturer_batch_number.strip(),
@@ -182,16 +188,17 @@ def create_batch(conn: sqlite3.Connection, payload: BatchCreate) -> Dict[str, An
         ),
     )
     conn.commit()
-    return get_batch(conn, cur.lastrowid)
+    return get_batch(conn, store_id, cur.lastrowid)
 
 
 def update_batch(
     conn: sqlite3.Connection,
+    store_id: int,
     batch_id: int,
     payload: BatchUpdate,
 ) -> Dict[str, Any]:
     """Update editable metadata, dates, pricing, or quantity of an existing batch."""
-    existing = get_batch(conn, batch_id)
+    existing = get_batch(conn, store_id, batch_id)
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
         return existing
@@ -199,8 +206,8 @@ def update_batch(
     if "batch_code" in updates and updates["batch_code"] is not None:
         normalized_code = updates["batch_code"].strip().upper()
         dup = conn.execute(
-            "SELECT id FROM batches WHERE LOWER(batch_code) = LOWER(?) AND id != ?",
-            (normalized_code, batch_id),
+            "SELECT id FROM batches WHERE store_id = ? AND LOWER(batch_code) = LOWER(?) AND id != ?",
+            (store_id, normalized_code, batch_id),
         ).fetchone()
         if dup:
             raise HTTPException(
@@ -246,29 +253,30 @@ def update_batch(
         )
 
     set_clauses = [f"{col} = ?" for col in updates.keys()]
-    values = list(updates.values()) + [batch_id]
+    values = list(updates.values()) + [batch_id, store_id]
     conn.execute(
-        f"UPDATE batches SET {', '.join(set_clauses)} WHERE id = ?",
+        f"UPDATE batches SET {', '.join(set_clauses)} WHERE id = ? AND store_id = ?",
         values,
     )
     conn.commit()
-    return get_batch(conn, batch_id)
+    return get_batch(conn, store_id, batch_id)
 
 
-def delete_batch(conn: sqlite3.Connection, batch_id: int) -> Dict[str, Any]:
+def delete_batch(conn: sqlite3.Connection, store_id: int, batch_id: int) -> Dict[str, Any]:
     """Remove a batch from the database while preserving referential integrity."""
-    batch = get_batch(conn, batch_id)
-    conn.execute("DELETE FROM batches WHERE id = ?", (batch_id,))
+    batch = get_batch(conn, store_id, batch_id)
+    conn.execute("DELETE FROM batches WHERE id = ? AND store_id = ?", (batch_id, store_id))
     conn.commit()
     return {"deleted": True, "id": batch_id, "batch_code": batch["batch_code"]}
 
 
 def adjust_batch_quantity(
     conn: sqlite3.Connection,
+    store_id: int,
     batch_id: int,
     payload: BatchAdjust,
 ) -> Dict[str, Any]:
-    batch = get_batch(conn, batch_id)
+    batch = get_batch(conn, store_id, batch_id)
     new_qty = batch["quantity"] + payload.delta
     if new_qty < 0:
         raise HTTPException(
@@ -279,16 +287,19 @@ def adjust_batch_quantity(
     note_suffix = f" [{payload.reason}: {payload.delta:+d}]"
     updated_notes = (batch["notes"] + note_suffix).strip()[:300]
     conn.execute(
-        "UPDATE batches SET quantity = ?, notes = ? WHERE id = ?",
-        (new_qty, updated_notes, batch_id),
+        "UPDATE batches SET quantity = ?, notes = ? WHERE id = ? AND store_id = ?",
+        (new_qty, updated_notes, batch_id, store_id),
     )
     conn.commit()
-    return get_batch(conn, batch_id)
+    return get_batch(conn, store_id, batch_id)
 
 
-def get_loss_prevention_recommendations(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+def get_loss_prevention_recommendations(
+    conn: sqlite3.Connection,
+    store_id: int,
+) -> List[Dict[str, Any]]:
     """Generate database-driven vendor recommendations from active batches and margins."""
-    batches = list_batches(conn, include_empty=False)
+    batches = list_batches(conn, store_id=store_id, include_empty=False)
     recommendations: List[Dict[str, Any]] = []
 
     # 1. Expired batches: never recommend selling; instruct disposal
@@ -347,10 +358,11 @@ def get_loss_prevention_recommendations(conn: sqlite3.Connection) -> List[Dict[s
             p.id, p.name, p.unit, p.unit_price, p.cost_price, p.reorder_level,
             COALESCE(SUM(b.quantity), 0) AS total_stock
         FROM products p
-        LEFT JOIN batches b ON b.product_id = p.id
-        WHERE p.unit_price > 0 AND p.cost_price > 0
+        LEFT JOIN batches b ON b.product_id = p.id AND b.store_id = p.store_id
+        WHERE p.store_id = ? AND p.unit_price > 0 AND p.cost_price > 0
         GROUP BY p.id
-        """
+        """,
+        (store_id,),
     ).fetchall()
 
     high_margin_items = []

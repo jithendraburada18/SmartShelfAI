@@ -1,6 +1,4 @@
-"""Module 8: Agentic AI Workflows service.
-Executes multi-step inspect -> reason -> act pipelines with persistent audit logs.
-"""
+"""Module 8: Agentic AI Workflows service (tenant-isolated by store_id)."""
 
 import json
 import sqlite3
@@ -12,10 +10,14 @@ from app.services.product_service import list_products
 from app.services.recipe_service import list_recipes
 
 
-def list_agent_runs(conn: sqlite3.Connection, limit: int = 20) -> List[Dict[str, Any]]:
+def list_agent_runs(
+    conn: sqlite3.Connection,
+    store_id: int,
+    limit: int = 20,
+) -> List[Dict[str, Any]]:
     rows = conn.execute(
-        "SELECT * FROM agent_runs ORDER BY id DESC LIMIT ?",
-        (limit,),
+        "SELECT * FROM agent_runs WHERE store_id = ? ORDER BY id DESC LIMIT ?",
+        (store_id, limit),
     ).fetchall()
     result = []
     for row in rows:
@@ -27,6 +29,7 @@ def list_agent_runs(conn: sqlite3.Connection, limit: int = 20) -> List[Dict[str,
 
 def run_agentic_workflow(
     conn: sqlite3.Connection,
+    store_id: int,
     workflow: str,
     threshold_days: int = 3,
     auto_create_alerts: bool = True,
@@ -36,7 +39,7 @@ def run_agentic_workflow(
 
     if workflow == "expiry_rescue":
         goal = f"Identify batches expiring within {threshold_days} days and pair them with recipe bundles & markdowns."
-        expiry = get_expiry_and_wastage(conn, warning_days=threshold_days)
+        expiry = get_expiry_and_wastage(conn, store_id=store_id, warning_days=threshold_days)
         near = expiry["near_expiry_batches"]
         steps.append(
             {
@@ -46,7 +49,7 @@ def run_agentic_workflow(
             }
         )
 
-        recipes = list_recipes(conn)
+        recipes = list_recipes(conn, store_id=store_id)
         near_pids = {b["product_id"] for b in near}
         bundles = [
             r["name"]
@@ -65,6 +68,7 @@ def run_agentic_workflow(
             for b in near[:5]:
                 _upsert_active_alert(
                     conn,
+                    store_id=store_id,
                     alert_type="agent_action",
                     severity="warning",
                     title=f"Agent Markdown Proposal: {b['product_name']}",
@@ -92,7 +96,7 @@ def run_agentic_workflow(
 
     elif workflow == "restock_planner":
         goal = "Audit stock levels against reorder thresholds and generate prioritized purchase orders."
-        products = list_products(conn)
+        products = list_products(conn, store_id=store_id)
         low_items = [p for p in products if p["total_stock"] <= p["reorder_level"]]
         steps.append(
             {
@@ -118,6 +122,7 @@ def run_agentic_workflow(
             if auto_create_alerts:
                 _upsert_active_alert(
                     conn,
+                    store_id=store_id,
                     alert_type="agent_action",
                     severity="warning",
                     title=f"Agent Restock Draft: {p['name']}",
@@ -145,7 +150,7 @@ def run_agentic_workflow(
 
     else:  # wastage_mitigation
         goal = "Quantify financial wastage exposure and prioritize FEFO shelf rotation."
-        expiry = get_expiry_and_wastage(conn, warning_days=threshold_days)
+        expiry = get_expiry_and_wastage(conn, store_id=store_id, warning_days=threshold_days)
         s = expiry["summary"]
         steps.append(
             {
@@ -181,10 +186,10 @@ def run_agentic_workflow(
 
     cur = conn.execute(
         """
-        INSERT INTO agent_runs (workflow_name, goal, status, steps_json, summary)
-        VALUES (?, ?, 'completed', ?, ?)
+        INSERT INTO agent_runs (store_id, workflow_name, goal, status, steps_json, summary)
+        VALUES (?, ?, ?, 'completed', ?, ?)
         """,
-        (workflow, goal, json.dumps(steps), summary),
+        (store_id, workflow, goal, json.dumps(steps), summary),
     )
     conn.commit()
 

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 
 from app.config import get_settings
 from app.deps import get_db
+from app.services.auth_service import is_firebase_configured
 
 router = APIRouter(tags=["Health"])
 
@@ -22,6 +23,7 @@ def health_check(conn: sqlite3.Connection = Depends(get_db)) -> dict:
         "timezone": settings.timezone,
         "currency": settings.currency_code,
         "database": "sqlite3",
+        "firebase_configured": is_firebase_configured(),
         "groq_configured": bool(settings.groq_api_key.strip()),
         "product_count": product_count,
     }

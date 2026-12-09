@@ -30,7 +30,20 @@ export default function AnalyticsPage({ onNavigate }) {
   const [transactions, setTransactions] = useState([]);
   const [combosData, setCombosData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [exportingCsv, setExportingCsv] = useState(false);
   const [error, setError] = useState("");
+
+  const handleExportCsv = async () => {
+    setExportingCsv(true);
+    setError("");
+    try {
+      await api.downloadInventoryCsv();
+    } catch (err) {
+      setError(err.message || "Failed to export inventory CSV.");
+    } finally {
+      setExportingCsv(false);
+    }
+  };
 
   const loadAnalytics = useCallback(async () => {
     setLoading(true);
@@ -138,15 +151,15 @@ export default function AnalyticsPage({ onNavigate }) {
               <RefreshCw className="h-3.5 w-3.5" />
               Refresh
             </button>
-            <a
-              href={api.getInventoryCsvUrl()}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={exportingCsv}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-60"
             >
               <Download className="h-3.5 w-3.5" />
-              Export Inventory CSV
-            </a>
+              {exportingCsv ? "Exporting..." : "Export Inventory CSV"}
+            </button>
           </>
         }
       />
