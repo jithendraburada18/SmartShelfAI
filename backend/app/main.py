@@ -13,7 +13,6 @@ from app.routers import (
     agents,
     alerts,
     assistant,
-    auth,
     expiry,
     health,
     inventory,
@@ -59,7 +58,6 @@ def create_app() -> FastAPI:
 
     for router in (
         health.router,
-        auth.router,
         products.router,
         inventory.router,
         mba.router,

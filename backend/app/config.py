@@ -88,8 +88,6 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
     hf_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
-    firebase_project_id: str = ""
-    firebase_service_account_json: str = ""
     cors_origins: str = ",".join((*DEFAULT_LOCAL_ORIGINS, *VERCEL_ORIGINS))
 
     model_config = SettingsConfigDict(

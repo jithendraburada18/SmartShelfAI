@@ -21,7 +21,6 @@ def _expiry_label(days_left: int, warning_days: int) -> str:
 
 def get_expiry_and_wastage(
     conn: sqlite3.Connection,
-    store_id: int,
     warning_days: int = 3,
 ) -> Dict[str, Any]:
     rows = conn.execute(
@@ -35,11 +34,10 @@ def get_expiry_and_wastage(
             p.unit_price AS unit_price,
             p.cost_price AS product_cost_price
         FROM batches b
-        JOIN products p ON p.id = b.product_id AND p.store_id = b.store_id
-        WHERE b.store_id = ? AND b.quantity > 0
+        JOIN products p ON p.id = b.product_id
+        WHERE b.quantity > 0
         ORDER BY b.expiry_date ASC, b.id ASC
-        """,
-        (store_id,),
+        """
     ).fetchall()
 
     today = ist_today()

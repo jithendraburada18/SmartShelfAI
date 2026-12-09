@@ -22,13 +22,10 @@ def _clean_combo_title(recipe_name: str, suffix: str) -> str:
     return f"{base} {suffix}"
 
 
-def _load_sales_velocity(conn: sqlite3.Connection, store_id: int) -> Dict[int, float]:
+def _load_sales_velocity(conn: sqlite3.Connection) -> Dict[int, float]:
     """Estimate daily sales velocity per product from historical transactions and batch depletion."""
     today = ist_today()
-    tx_rows = conn.execute(
-        "SELECT items_json FROM transactions WHERE store_id = ?",
-        (store_id,),
-    ).fetchall()
+    tx_rows = conn.execute("SELECT items_json FROM transactions").fetchall()
     tx_counts: Dict[int, int] = {}
     for row in tx_rows:
         try:
@@ -40,8 +37,7 @@ def _load_sales_velocity(conn: sqlite3.Connection, store_id: int) -> Dict[int, f
 
     total_tx = max(1, len(tx_rows))
     batch_rows = conn.execute(
-        "SELECT product_id, quantity, initial_quantity, arrival_date FROM batches WHERE store_id = ?",
-        (store_id,),
+        "SELECT product_id, quantity, initial_quantity, arrival_date FROM batches"
     ).fetchall()
 
     consumed_by_pid: Dict[int, List[float]] = {}
@@ -67,7 +63,6 @@ def _load_sales_velocity(conn: sqlite3.Connection, store_id: int) -> Dict[int, f
 
 def _load_non_expired_batches_by_product(
     conn: sqlite3.Connection,
-    store_id: int,
     velocities: Dict[int, float],
     window_days: int,
 ) -> Tuple[Dict[int, List[Dict[str, Any]]], List[Dict[str, Any]]]:
@@ -84,11 +79,10 @@ def _load_non_expired_batches_by_product(
             p.unit_price AS unit_price,
             p.cost_price AS product_cost_price
         FROM batches b
-        JOIN products p ON p.id = b.product_id AND p.store_id = b.store_id
-        WHERE b.store_id = ? AND b.quantity > 0
+        JOIN products p ON p.id = b.product_id
+        WHERE b.quantity > 0
         ORDER BY b.expiry_date ASC, b.id ASC
-        """,
-        (store_id,),
+        """
     ).fetchall()
 
     by_product: Dict[int, List[Dict[str, Any]]] = {}
@@ -364,19 +358,15 @@ def _optimize_combo_economics(
     }
 
 
-def _sync_expired_combos(conn: sqlite3.Connection, store_id: int) -> None:
+def _sync_expired_combos(conn: sqlite3.Connection) -> None:
     """Mark any stored combo as expired if its earliest expiry date has passed or batches depleted."""
     today_iso = ist_today().isoformat()
     rows = conn.execute(
-        "SELECT id, items_json, earliest_expiry_date, status FROM recipe_combos WHERE store_id = ? AND status != 'expired'",
-        (store_id,),
+        "SELECT id, items_json, earliest_expiry_date, status FROM recipe_combos WHERE status != 'expired'"
     ).fetchall()
     batch_rows = {
         r["id"]: dict(r)
-        for r in conn.execute(
-            "SELECT id, quantity, expiry_date FROM batches WHERE store_id = ?",
-            (store_id,),
-        ).fetchall()
+        for r in conn.execute("SELECT id, quantity, expiry_date FROM batches").fetchall()
     }
     for row in rows:
         mark_expired = False
@@ -394,8 +384,8 @@ def _sync_expired_combos(conn: sqlite3.Connection, store_id: int) -> None:
                     break
         if mark_expired:
             conn.execute(
-                "UPDATE recipe_combos SET status = 'expired', updated_at = datetime('now') WHERE id = ? AND store_id = ?",
-                (row["id"], store_id),
+                "UPDATE recipe_combos SET status = 'expired', updated_at = datetime('now') WHERE id = ?",
+                (row["id"],),
             )
 
 
@@ -419,16 +409,15 @@ def _row_to_combo_dict(row: sqlite3.Row, recipe_names: Dict[int, str]) -> Dict[s
 
 def generate_and_persist_combos(
     conn: sqlite3.Connection,
-    store_id: int,
     window_days: int = 3,
 ) -> Dict[str, Any]:
     """Run full expiry-based recipe combo optimization and persist ranked candidates."""
-    _sync_expired_combos(conn, store_id=store_id)
-    velocities = _load_sales_velocity(conn, store_id=store_id)
+    _sync_expired_combos(conn)
+    velocities = _load_sales_velocity(conn)
     batches_by_product, at_risk_batches = _load_non_expired_batches_by_product(
-        conn, store_id=store_id, velocities=velocities, window_days=window_days
+        conn, velocities=velocities, window_days=window_days
     )
-    recipes = list_recipes(conn, store_id=store_id)
+    recipes = list_recipes(conn)
 
     candidates: List[Dict[str, Any]] = []
     seen_product_sets = set()
@@ -509,11 +498,12 @@ def generate_and_persist_combos(
         active_keys.append(cand["combo_key"])
         default_status = "recommended" if cand["is_recommended"] else "pending_approval"
         existing = conn.execute(
-            "SELECT id, status, custom_combo_price, notes FROM recipe_combos WHERE store_id = ? AND combo_key = ?",
-            (store_id, cand["combo_key"]),
+            "SELECT id, status, custom_combo_price, notes FROM recipe_combos WHERE combo_key = ?",
+            (cand["combo_key"],),
         ).fetchone()
 
         if existing:
+            # Preserve owner decisions ('approved', 'active', 'rejected') if still non-expired
             preserved_status = (
                 existing["status"]
                 if existing["status"] in ("approved", "active", "rejected")
@@ -545,7 +535,7 @@ def generate_and_persist_combos(
                     window_days = ?,
                     earliest_expiry_date = ?,
                     updated_at = datetime('now')
-                WHERE id = ? AND store_id = ?
+                WHERE id = ?
                 """,
                 (
                     cand["combo_name"],
@@ -571,14 +561,13 @@ def generate_and_persist_combos(
                     window_days,
                     cand["earliest_expiry_date"],
                     existing["id"],
-                    store_id,
                 ),
             )
         else:
             conn.execute(
                 """
                 INSERT INTO recipe_combos (
-                    store_id, combo_key, recipe_id, combo_name, variant_type, items_json,
+                    combo_key, recipe_id, combo_name, variant_type, items_json,
                     total_cost, normal_selling_price, suggested_combo_price,
                     discount_amount, discount_pct, expected_profit,
                     expected_expiry_loss_avoided, baseline_expected_profit,
@@ -587,10 +576,9 @@ def generate_and_persist_combos(
                     estimated_sellable_combos, expiry_risk_count, priority_score,
                     recommendation_reason, analysis_json, status, window_days,
                     earliest_expiry_date
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    store_id,
                     cand["combo_key"],
                     cand["recipe_id"],
                     cand["combo_name"],
@@ -619,62 +607,58 @@ def generate_and_persist_combos(
                 ),
             )
 
+    # Remove stale un-approved recommended/pending combos that no longer qualify
     if active_keys:
         placeholders = ",".join("?" for _ in active_keys)
         conn.execute(
             f"""
             DELETE FROM recipe_combos
-            WHERE store_id = ?
-              AND status IN ('recommended', 'pending_approval')
+            WHERE status IN ('recommended', 'pending_approval')
               AND combo_key NOT IN ({placeholders})
             """,
-            [store_id, *active_keys],
+            active_keys,
         )
     else:
         conn.execute(
-            "DELETE FROM recipe_combos WHERE store_id = ? AND status IN ('recommended', 'pending_approval')",
-            (store_id,),
+            "DELETE FROM recipe_combos WHERE status IN ('recommended', 'pending_approval')"
         )
 
     conn.commit()
-    return get_combos_dashboard(conn, store_id=store_id, window_days=window_days, auto_generate=False)
+    return get_combos_dashboard(conn, window_days=window_days, auto_generate=False)
 
 
 def get_combos_dashboard(
     conn: sqlite3.Connection,
-    store_id: int,
     window_days: int = 3,
     status_filter: Optional[str] = None,
     auto_generate: bool = True,
     force_refresh: bool = False,
 ) -> Dict[str, Any]:
-    """Return summary metrics and ranked recipe combos for the current store."""
-    _sync_expired_combos(conn, store_id=store_id)
+    """Return summary metrics and ranked recipe combos."""
+    _sync_expired_combos(conn)
     conn.commit()
 
     meta_row = conn.execute(
-        "SELECT COUNT(*) AS cnt, MAX(window_days) AS last_window FROM recipe_combos WHERE store_id = ?",
-        (store_id,),
+        "SELECT COUNT(*) AS cnt, MAX(window_days) AS last_window FROM recipe_combos"
     ).fetchone()
     existing_cnt = meta_row["cnt"]
     last_window = meta_row["last_window"]
     if force_refresh or (auto_generate and (existing_cnt == 0 or last_window != window_days)):
-        return generate_and_persist_combos(conn, store_id=store_id, window_days=window_days)
+        return generate_and_persist_combos(conn, window_days=window_days)
 
-    velocities = _load_sales_velocity(conn, store_id=store_id)
+    velocities = _load_sales_velocity(conn)
     _, at_risk_batches = _load_non_expired_batches_by_product(
-        conn, store_id=store_id, velocities=velocities, window_days=window_days
+        conn, velocities=velocities, window_days=window_days
     )
     risk_product_ids = {b["product_id"] for b in at_risk_batches}
 
     recipe_names = {
         r["id"]: r["name"]
-        for r in conn.execute("SELECT id, name FROM recipes WHERE store_id = ?", (store_id,)).fetchall()
+        for r in conn.execute("SELECT id, name FROM recipes").fetchall()
     }
     all_rows = conn.execute(
         """
         SELECT * FROM recipe_combos
-        WHERE store_id = ?
         ORDER BY
             CASE status
                 WHEN 'active' THEN 0
@@ -686,8 +670,7 @@ def get_combos_dashboard(
             END,
             priority_score DESC,
             id DESC
-        """,
-        (store_id,),
+        """
     ).fetchall()
     all_combos = [_row_to_combo_dict(r, recipe_names) for r in all_rows]
 
@@ -739,16 +722,12 @@ def get_combos_dashboard(
 
 def update_combo(
     conn: sqlite3.Connection,
-    store_id: int,
     combo_id: int,
     payload: ComboUpdateRequest,
 ) -> Dict[str, Any]:
     """Approve, reject, edit pricing/name, or activate a recipe combo offer."""
-    _sync_expired_combos(conn, store_id=store_id)
-    row = conn.execute(
-        "SELECT * FROM recipe_combos WHERE id = ? AND store_id = ?",
-        (combo_id, store_id),
-    ).fetchone()
+    _sync_expired_combos(conn)
+    row = conn.execute("SELECT * FROM recipe_combos WHERE id = ?", (combo_id,)).fetchone()
     if not row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -813,19 +792,16 @@ def update_combo(
                 set_parts.append(f"{col} = ?")
                 values.append(val)
         set_parts.append("updated_at = datetime('now')")
-        values.extend([combo_id, store_id])
+        values.append(combo_id)
         conn.execute(
-            f"UPDATE recipe_combos SET {', '.join(set_parts)} WHERE id = ? AND store_id = ?",
+            f"UPDATE recipe_combos SET {', '.join(set_parts)} WHERE id = ?",
             values,
         )
         conn.commit()
 
-    updated_row = conn.execute(
-        "SELECT * FROM recipe_combos WHERE id = ? AND store_id = ?",
-        (combo_id, store_id),
-    ).fetchone()
+    updated_row = conn.execute("SELECT * FROM recipe_combos WHERE id = ?", (combo_id,)).fetchone()
     recipe_names = {
         r["id"]: r["name"]
-        for r in conn.execute("SELECT id, name FROM recipes WHERE store_id = ?", (store_id,)).fetchall()
+        for r in conn.execute("SELECT id, name FROM recipes").fetchall()
     }
     return _row_to_combo_dict(updated_row, recipe_names)

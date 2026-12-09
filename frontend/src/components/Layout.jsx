@@ -8,7 +8,6 @@ import {
   Languages,
   Layers,
   LayoutDashboard,
-  LogOut,
   Menu,
   Moon,
   Package,
@@ -16,7 +15,6 @@ import {
   PanelLeftOpen,
   ShoppingBasket,
   Sparkles,
-  Store,
   Sun,
   UtensilsCrossed,
   X,
@@ -55,9 +53,6 @@ export function Layout({
   alertCount,
   lang = "en",
   onToggleLang,
-  store,
-  user,
-  onLogout,
   children,
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -153,35 +148,8 @@ export function Layout({
     </nav>
   );
 
-  const storeName = store?.store_name || "SmartShelf Store";
-  const storeAddress = store?.address || "IST · ₹ INR";
-  const userLabel = user?.full_name || user?.email || "Store Owner";
-
   const renderStatusFooter = (isCollapsed = false, showCollapseBtn = false) => (
-    <div className="shrink-0 space-y-2 border-t border-slate-800 p-3 text-xs text-slate-400">
-      {user && (
-        <div
-          className={`flex items-center ${isCollapsed ? "justify-center" : "justify-between"} gap-2 rounded-lg bg-slate-800/70 px-2.5 py-2`}
-        >
-          {!isCollapsed && (
-            <div className="min-w-0">
-              <p className="truncate text-[11px] font-semibold text-white">{userLabel}</p>
-              <p className="truncate text-[10px] text-slate-400">{user.email}</p>
-            </div>
-          )}
-          {onLogout && (
-            <button
-              type="button"
-              onClick={onLogout}
-              title="Sign out"
-              aria-label="Sign out"
-              className="inline-flex shrink-0 items-center gap-1 rounded-md p-1 text-slate-300 hover:bg-slate-700 hover:text-white"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-      )}
+    <div className="shrink-0 border-t border-slate-800 p-3 text-xs text-slate-400">
       <div className={`flex items-center ${isCollapsed ? "justify-center" : "justify-between"} gap-2`}>
         <div className="flex items-center gap-2 min-w-0" title="Backend API status">
           <span
@@ -220,7 +188,7 @@ export function Layout({
         )}
       </div>
       {!isCollapsed && (
-        <p className="truncate text-[11px] text-slate-500">{storeAddress}</p>
+        <p className="mt-1 text-[11px] text-slate-500">Vijayawada, AP · IST · ₹ INR</p>
       )}
     </div>
   );
@@ -244,9 +212,7 @@ export function Layout({
           {!collapsed && (
             <div className="min-w-0">
               <p className="truncate text-sm font-bold tracking-tight text-white">SmartShelf AI</p>
-              <p className="truncate text-[11px] text-emerald-400" title={storeName}>
-                {storeName}
-              </p>
+              <p className="truncate text-[11px] text-slate-400">Retail Operations Suite</p>
             </div>
           )}
         </div>
@@ -263,13 +229,13 @@ export function Layout({
           />
           <aside className="relative z-10 flex h-full max-h-screen w-72 flex-col overflow-hidden bg-slate-900 text-white">
             <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-800 px-4">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500 text-xs font-extrabold text-slate-950">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500 text-xs font-extrabold text-slate-950">
                   SS
                 </div>
-                <div className="min-w-0">
+                <div>
                   <span className="text-sm font-bold text-white">SmartShelf AI</span>
-                  <p className="truncate text-[11px] text-emerald-400">{storeName}</p>
+                  <p className="text-[11px] text-slate-400">Vijayawada, AP</p>
                 </div>
               </div>
               <button
@@ -303,8 +269,8 @@ export function Layout({
               <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {activeTitle}
               </span>
-              <span className="hidden items-center gap-1 pl-2 text-xs text-slate-500 md:inline-flex dark:text-slate-400">
-                · <Store className="inline h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> {storeName} · ₹ INR
+              <span className="hidden pl-2 text-xs text-slate-400 md:inline dark:text-slate-500">
+                · Store Operations · INR (₹)
               </span>
             </div>
           </div>
@@ -355,17 +321,6 @@ export function Layout({
             >
               Ask AI
             </button>
-            {onLogout && (
-              <button
-                type="button"
-                onClick={onLogout}
-                title={`Sign out (${userLabel})`}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline">Logout</span>
-              </button>
-            )}
           </div>
         </header>
 

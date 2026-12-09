@@ -16,14 +16,14 @@ from app.services.product_service import list_products
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
-def _build_live_context(conn: sqlite3.Connection, store_id: int) -> Dict[str, Any]:
-    products = list_products(conn, store_id=store_id)
+def _build_live_context(conn: sqlite3.Connection) -> Dict[str, Any]:
+    products = list_products(conn)
     low_stock = [
         {"name": p["name"], "stock": p["total_stock"], "reorder_level": p["reorder_level"]}
         for p in products
         if p["total_stock"] <= p["reorder_level"]
     ]
-    expiry = get_expiry_and_wastage(conn, store_id=store_id, warning_days=3)
+    expiry = get_expiry_and_wastage(conn, warning_days=3)
     near_expiry = [
         {
             "product": b["product_name"],
@@ -34,9 +34,7 @@ def _build_live_context(conn: sqlite3.Connection, store_id: int) -> Dict[str, An
         }
         for b in expiry["near_expiry_batches"][:6]
     ]
-    mba = run_market_basket_analysis(
-        conn, store_id=store_id, algorithm="fpgrowth", min_support=0.15, min_confidence=0.5
-    )
+    mba = run_market_basket_analysis(conn, algorithm="fpgrowth", min_support=0.15, min_confidence=0.5)
     top_rules = [
         {
             "if": r["antecedents"],
@@ -89,12 +87,11 @@ def _fallback_response(message: str, ctx: Dict[str, Any]) -> str:
 
 async def ask_assistant(
     conn: sqlite3.Connection,
-    store_id: int,
     message: str,
     include_live_context: bool = True,
 ) -> Dict[str, Any]:
     settings = get_settings()
-    context_snapshot = _build_live_context(conn, store_id=store_id) if include_live_context else {}
+    context_snapshot = _build_live_context(conn) if include_live_context else {}
 
     if not settings.groq_api_key.strip():
         return {

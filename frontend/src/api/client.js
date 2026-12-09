@@ -1,21 +1,10 @@
 /**
  * Centralized REST API client for SmartShelf AI FastAPI backend.
- * Automatically attaches verified Firebase ID tokens to all protected requests.
+ * Never store secrets or GROQ_API_KEY in frontend code.
  */
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, "") || "http://127.0.0.1:8000";
-
-let tokenGetter = null;
-let unauthorizedHandler = null;
-
-export function setAuthTokenGetter(fn) {
-  tokenGetter = fn;
-}
-
-export function setUnauthorizedHandler(fn) {
-  unauthorizedHandler = fn;
-}
 
 function formatErrorDetail(data, status) {
   if (!data) return `Request failed with status ${status}`;
@@ -28,25 +17,15 @@ function formatErrorDetail(data, status) {
   return `Request failed with status ${status}`;
 }
 
-async function fetchWithAuth(path, options = {}, { skipAuth = false, _retried = false } = {}) {
+async function request(path, options = {}) {
   const url = `${API_BASE_URL}${path}`;
-  const headers = {
-    ...(options.skipJsonContentType ? {} : { "Content-Type": "application/json" }),
-    ...(options.headers || {}),
-  };
-
-  if (!skipAuth && tokenGetter) {
-    const token = await tokenGetter(_retried);
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-  }
-
   const config = {
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {}),
+    },
     ...options,
-    headers,
   };
-  delete config.skipJsonContentType;
 
   let response;
   try {
@@ -57,60 +36,19 @@ async function fetchWithAuth(path, options = {}, { skipAuth = false, _retried = 
     );
   }
 
-  if (response.status === 401 && !skipAuth && tokenGetter && !_retried) {
-    return fetchWithAuth(path, options, { skipAuth, _retried: true });
-  }
-
-  if (response.status === 401 && !skipAuth) {
-    unauthorizedHandler?.();
-  }
-
-  return response;
-}
-
-async function request(path, options = {}, requestMeta = {}) {
-  const response = await fetchWithAuth(path, options, requestMeta);
   const contentType = response.headers.get("content-type") || "";
   const isJson = contentType.includes("application/json");
   const payload = isJson ? await response.json() : await response.text();
 
   if (!response.ok) {
-    const err = new Error(formatErrorDetail(isJson ? payload : null, response.status));
-    err.status = response.status;
-    throw err;
+    throw new Error(formatErrorDetail(isJson ? payload : null, response.status));
   }
   return payload;
 }
 
 export const api = {
-  // Public Health
-  health: () => request("/health", {}, { skipAuth: true }),
-
-  // Module 11: Authentication & Separate Store Accounts
-  authGoogle: (explicitToken = null) =>
-    request(
-      "/api/auth/google",
-      {
-        method: "POST",
-        headers: explicitToken ? { Authorization: `Bearer ${explicitToken}` } : {},
-      },
-      { skipAuth: Boolean(explicitToken) }
-    ),
-  authRegister: (body, explicitToken = null) =>
-    request(
-      "/api/auth/register",
-      {
-        method: "POST",
-        body: JSON.stringify(body),
-        headers: explicitToken ? { Authorization: `Bearer ${explicitToken}` } : {},
-      },
-      { skipAuth: Boolean(explicitToken) }
-    ),
-  authMe: () => request("/api/auth/me"),
-  authGetStore: () => request("/api/auth/store"),
-  authUpdateStore: (body) =>
-    request("/api/auth/store", { method: "PUT", body: JSON.stringify(body) }),
-  authLogout: () => request("/api/auth/logout", { method: "POST" }),
+  // Health
+  health: () => request("/health"),
 
   // Module 1: Products
   listProducts: (params = {}) => {
@@ -234,21 +172,5 @@ export const api = {
 
   // Module 10: Reports
   getReportsOverview: () => request("/api/reports/overview"),
-  downloadInventoryCsv: async () => {
-    const response = await fetchWithAuth("/api/reports/export/inventory.csv", {
-      skipJsonContentType: true,
-    });
-    if (!response.ok) {
-      throw new Error(`Failed to export CSV (status ${response.status})`);
-    }
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "smartshelf_inventory.csv";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  },
+  getInventoryCsvUrl: () => `${API_BASE_URL}/api/reports/export/inventory.csv`,
 };

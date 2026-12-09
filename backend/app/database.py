@@ -1,4 +1,4 @@
-"""SQLite3 database connection, schema initialization, multi-store migration, and seed data."""
+"""SQLite3 database connection, schema initialization, migration, and Vijayawada seed data."""
 
 from contextlib import contextmanager
 from datetime import timedelta
@@ -29,43 +29,9 @@ LEGACY_US_SKUS = {
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
 
-CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    firebase_uid TEXT NOT NULL UNIQUE,
-    email TEXT NOT NULL,
-    full_name TEXT NOT NULL DEFAULT '',
-    photo_url TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE TABLE IF NOT EXISTS stores (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    store_name TEXT NOT NULL,
-    address TEXT NOT NULL DEFAULT '',
-    contact_number TEXT NOT NULL DEFAULT '',
-    owner_user_id INTEGER NOT NULL,
-    is_default INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-    FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS store_members (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    store_id INTEGER NOT NULL,
-    user_id INTEGER NOT NULL,
-    role TEXT NOT NULL DEFAULT 'owner' CHECK (role IN ('owner', 'manager', 'staff')),
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    UNIQUE(store_id, user_id)
-);
-
 CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    store_id INTEGER NOT NULL DEFAULT 1,
-    sku TEXT NOT NULL,
+    sku TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
     category TEXT NOT NULL,
     unit TEXT NOT NULL DEFAULT 'kg',
@@ -75,16 +41,13 @@ CREATE TABLE IF NOT EXISTS products (
     default_shelf_life_days INTEGER NOT NULL DEFAULT 14 CHECK (default_shelf_life_days > 0),
     description TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-    FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
-    UNIQUE(store_id, sku)
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS batches (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    store_id INTEGER NOT NULL DEFAULT 1,
     product_id INTEGER NOT NULL,
-    batch_code TEXT NOT NULL,
+    batch_code TEXT NOT NULL UNIQUE,
     manufacturer_batch_number TEXT NOT NULL DEFAULT '',
     quantity INTEGER NOT NULL CHECK (quantity >= 0),
     initial_quantity INTEGER NOT NULL CHECK (initial_quantity >= 0),
@@ -95,32 +58,24 @@ CREATE TABLE IF NOT EXISTS batches (
     cost_per_unit REAL NOT NULL DEFAULT 0 CHECK (cost_per_unit >= 0),
     notes TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
-    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
-    UNIQUE(store_id, batch_code)
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    store_id INTEGER NOT NULL DEFAULT 1,
-    transaction_code TEXT NOT NULL,
+    transaction_code TEXT NOT NULL UNIQUE,
     items_json TEXT NOT NULL,
     total_amount REAL NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
-    UNIQUE(store_id, transaction_code)
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS recipes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    store_id INTEGER NOT NULL DEFAULT 1,
-    name TEXT NOT NULL,
+    name TEXT NOT NULL UNIQUE,
     cuisine TEXT NOT NULL DEFAULT 'Andhra',
     prep_time_minutes INTEGER NOT NULL DEFAULT 20 CHECK (prep_time_minutes > 0),
     description TEXT NOT NULL DEFAULT '',
-    instructions TEXT NOT NULL DEFAULT '',
-    FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
-    UNIQUE(store_id, name)
+    instructions TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS recipe_ingredients (
@@ -138,8 +93,7 @@ CREATE TABLE IF NOT EXISTS recipe_ingredients (
 
 CREATE TABLE IF NOT EXISTS recipe_combos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    store_id INTEGER NOT NULL DEFAULT 1,
-    combo_key TEXT NOT NULL,
+    combo_key TEXT NOT NULL UNIQUE,
     recipe_id INTEGER NOT NULL,
     combo_name TEXT NOT NULL,
     variant_type TEXT NOT NULL DEFAULT 'full_recipe',
@@ -170,14 +124,11 @@ CREATE TABLE IF NOT EXISTS recipe_combos (
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     approved_at TEXT,
     activated_at TEXT,
-    FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
-    FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE,
-    UNIQUE(store_id, combo_key)
+    FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    store_id INTEGER NOT NULL DEFAULT 1,
     alert_type TEXT NOT NULL,
     severity TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
     title TEXT NOT NULL,
@@ -187,33 +138,19 @@ CREATE TABLE IF NOT EXISTS alerts (
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'acknowledged', 'resolved')),
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     resolved_at TEXT,
-    FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
     FOREIGN KEY (batch_id) REFERENCES batches(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS agent_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    store_id INTEGER NOT NULL DEFAULT 1,
     workflow_name TEXT NOT NULL,
     goal TEXT NOT NULL,
     status TEXT NOT NULL,
     steps_json TEXT NOT NULL,
     summary TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-"""
-
-INDEX_SQL = """
-CREATE INDEX IF NOT EXISTS idx_products_store ON products(store_id);
-CREATE INDEX IF NOT EXISTS idx_batches_store ON batches(store_id);
-CREATE INDEX IF NOT EXISTS idx_transactions_store ON transactions(store_id);
-CREATE INDEX IF NOT EXISTS idx_recipes_store ON recipes(store_id);
-CREATE INDEX IF NOT EXISTS idx_recipe_combos_store ON recipe_combos(store_id);
-CREATE INDEX IF NOT EXISTS idx_alerts_store ON alerts(store_id);
-CREATE INDEX IF NOT EXISTS idx_agent_runs_store ON agent_runs(store_id);
-CREATE INDEX IF NOT EXISTS idx_store_members_user ON store_members(user_id);
 """
 
 
@@ -239,57 +176,6 @@ def db_session(db_path: Optional[Path] = None) -> Generator[sqlite3.Connection, 
         raise
     finally:
         conn.close()
-
-
-def _ensure_default_store(conn: sqlite3.Connection) -> int:
-    """Ensure the default/demo store (id=1) exists for migrated legacy data and starter seeds."""
-    existing_store = conn.execute(
-        "SELECT id FROM stores WHERE is_default = 1 ORDER BY id ASC LIMIT 1"
-    ).fetchone()
-    if existing_store:
-        return int(existing_store["id"])
-
-    first_store = conn.execute("SELECT id FROM stores ORDER BY id ASC LIMIT 1").fetchone()
-    if first_store:
-        return int(first_store["id"])
-
-    demo_user = conn.execute(
-        "SELECT id FROM users WHERE firebase_uid = ?",
-        ("system-demo-owner",),
-    ).fetchone()
-    if demo_user:
-        demo_uid = int(demo_user["id"])
-    else:
-        cur = conn.execute(
-            """
-            INSERT INTO users (firebase_uid, email, full_name, photo_url)
-            VALUES (?, ?, ?, ?)
-            """,
-            ("system-demo-owner", "demo@smartshelf.local", "SmartShelf Demo Admin", ""),
-        )
-        demo_uid = int(cur.lastrowid)
-
-    cur = conn.execute(
-        """
-        INSERT INTO stores (id, store_name, address, contact_number, owner_user_id, is_default)
-        VALUES (1, ?, ?, ?, ?, 1)
-        """,
-        (
-            "Vijayawada Demo Supermarket",
-            "MG Road, Vijayawada, Andhra Pradesh",
-            "+91 98480 00000",
-            demo_uid,
-        ),
-    )
-    store_id = int(cur.lastrowid)
-    conn.execute(
-        """
-        INSERT OR IGNORE INTO store_members (store_id, user_id, role)
-        VALUES (?, ?, 'owner')
-        """,
-        (store_id, demo_uid),
-    )
-    return store_id
 
 
 def _ensure_batch_columns(conn: sqlite3.Connection) -> None:
@@ -319,271 +205,52 @@ def _ensure_recipe_columns(conn: sqlite3.Connection) -> None:
         )
 
 
-def _migrate_to_multi_store(conn: sqlite3.Connection) -> int:
-    """Idempotently migrate legacy single-tenant tables to multi-store schema without data loss."""
-    default_store_id = _ensure_default_store(conn)
-    product_cols = {
-        row["name"] for row in conn.execute("PRAGMA table_info(products)").fetchall()
-    }
-    if "store_id" in product_cols:
-        conn.executescript(INDEX_SQL)
-        return default_store_id
-
-    conn.commit()
-    conn.execute("PRAGMA foreign_keys = OFF;")
-    try:
-        conn.executescript(
-            f"""
-            CREATE TABLE products_new (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                store_id INTEGER NOT NULL DEFAULT {default_store_id},
-                sku TEXT NOT NULL,
-                name TEXT NOT NULL,
-                category TEXT NOT NULL,
-                unit TEXT NOT NULL DEFAULT 'kg',
-                unit_price REAL NOT NULL CHECK (unit_price >= 0),
-                cost_price REAL NOT NULL DEFAULT 0 CHECK (cost_price >= 0),
-                reorder_level INTEGER NOT NULL DEFAULT 10 CHECK (reorder_level >= 0),
-                default_shelf_life_days INTEGER NOT NULL DEFAULT 14 CHECK (default_shelf_life_days > 0),
-                description TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-                FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
-                UNIQUE(store_id, sku)
-            );
-            INSERT INTO products_new (
-                id, store_id, sku, name, category, unit, unit_price, cost_price,
-                reorder_level, default_shelf_life_days, description, created_at, updated_at
-            )
-            SELECT
-                id, {default_store_id}, sku, name, category, unit, unit_price, cost_price,
-                reorder_level, default_shelf_life_days, description, created_at, updated_at
-            FROM products;
-            DROP TABLE products;
-            ALTER TABLE products_new RENAME TO products;
-
-            CREATE TABLE batches_new (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                store_id INTEGER NOT NULL DEFAULT {default_store_id},
-                product_id INTEGER NOT NULL,
-                batch_code TEXT NOT NULL,
-                manufacturer_batch_number TEXT NOT NULL DEFAULT '',
-                quantity INTEGER NOT NULL CHECK (quantity >= 0),
-                initial_quantity INTEGER NOT NULL CHECK (initial_quantity >= 0),
-                manufacturing_date TEXT NOT NULL DEFAULT '',
-                arrival_date TEXT NOT NULL,
-                expiry_date TEXT NOT NULL,
-                supplier TEXT NOT NULL DEFAULT 'Andhra Pradesh Grocery Distributors',
-                cost_per_unit REAL NOT NULL DEFAULT 0 CHECK (cost_per_unit >= 0),
-                notes TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
-                FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
-                UNIQUE(store_id, batch_code)
-            );
-            INSERT INTO batches_new (
-                id, store_id, product_id, batch_code, manufacturer_batch_number,
-                quantity, initial_quantity, manufacturing_date, arrival_date, expiry_date,
-                supplier, cost_per_unit, notes, created_at
-            )
-            SELECT
-                id, {default_store_id}, product_id, batch_code, manufacturer_batch_number,
-                quantity, initial_quantity, manufacturing_date, arrival_date, expiry_date,
-                supplier, cost_per_unit, notes, created_at
-            FROM batches;
-            DROP TABLE batches;
-            ALTER TABLE batches_new RENAME TO batches;
-
-            CREATE TABLE transactions_new (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                store_id INTEGER NOT NULL DEFAULT {default_store_id},
-                transaction_code TEXT NOT NULL,
-                items_json TEXT NOT NULL,
-                total_amount REAL NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
-                UNIQUE(store_id, transaction_code)
-            );
-            INSERT INTO transactions_new (id, store_id, transaction_code, items_json, total_amount, created_at)
-            SELECT id, {default_store_id}, transaction_code, items_json, total_amount, created_at FROM transactions;
-            DROP TABLE transactions;
-            ALTER TABLE transactions_new RENAME TO transactions;
-
-            CREATE TABLE recipes_new (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                store_id INTEGER NOT NULL DEFAULT {default_store_id},
-                name TEXT NOT NULL,
-                cuisine TEXT NOT NULL DEFAULT 'Andhra',
-                prep_time_minutes INTEGER NOT NULL DEFAULT 20 CHECK (prep_time_minutes > 0),
-                description TEXT NOT NULL DEFAULT '',
-                instructions TEXT NOT NULL DEFAULT '',
-                FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
-                UNIQUE(store_id, name)
-            );
-            INSERT INTO recipes_new (id, store_id, name, cuisine, prep_time_minutes, description, instructions)
-            SELECT id, {default_store_id}, name, cuisine, prep_time_minutes, description, instructions FROM recipes;
-            DROP TABLE recipes;
-            ALTER TABLE recipes_new RENAME TO recipes;
-
-            CREATE TABLE recipe_combos_new (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                store_id INTEGER NOT NULL DEFAULT {default_store_id},
-                combo_key TEXT NOT NULL,
-                recipe_id INTEGER NOT NULL,
-                combo_name TEXT NOT NULL,
-                variant_type TEXT NOT NULL DEFAULT 'full_recipe',
-                items_json TEXT NOT NULL,
-                total_cost REAL NOT NULL DEFAULT 0,
-                normal_selling_price REAL NOT NULL DEFAULT 0,
-                suggested_combo_price REAL NOT NULL DEFAULT 0,
-                custom_combo_price REAL,
-                discount_amount REAL NOT NULL DEFAULT 0,
-                discount_pct REAL NOT NULL DEFAULT 0,
-                expected_profit REAL NOT NULL DEFAULT 0,
-                expected_expiry_loss_avoided REAL NOT NULL DEFAULT 0,
-                baseline_expected_profit REAL NOT NULL DEFAULT 0,
-                combo_expected_profit REAL NOT NULL DEFAULT 0,
-                expected_financial_benefit REAL NOT NULL DEFAULT 0,
-                expected_sales_probability REAL NOT NULL DEFAULT 0,
-                expected_unsold_qty REAL NOT NULL DEFAULT 0,
-                estimated_sellable_combos INTEGER NOT NULL DEFAULT 0,
-                expiry_risk_count INTEGER NOT NULL DEFAULT 0,
-                priority_score REAL NOT NULL DEFAULT 0,
-                recommendation_reason TEXT NOT NULL DEFAULT '',
-                analysis_json TEXT NOT NULL DEFAULT '{{}}',
-                status TEXT NOT NULL DEFAULT 'recommended' CHECK (status IN ('recommended', 'pending_approval', 'approved', 'active', 'rejected', 'expired')),
-                window_days INTEGER NOT NULL DEFAULT 3,
-                earliest_expiry_date TEXT NOT NULL DEFAULT '',
-                notes TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-                approved_at TEXT,
-                activated_at TEXT,
-                FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
-                FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE,
-                UNIQUE(store_id, combo_key)
-            );
-            INSERT INTO recipe_combos_new (
-                id, store_id, combo_key, recipe_id, combo_name, variant_type, items_json,
-                total_cost, normal_selling_price, suggested_combo_price, custom_combo_price,
-                discount_amount, discount_pct, expected_profit, expected_expiry_loss_avoided,
-                baseline_expected_profit, combo_expected_profit, expected_financial_benefit,
-                expected_sales_probability, expected_unsold_qty, estimated_sellable_combos,
-                expiry_risk_count, priority_score, recommendation_reason, analysis_json,
-                status, window_days, earliest_expiry_date, notes, created_at, updated_at,
-                approved_at, activated_at
-            )
-            SELECT
-                id, {default_store_id}, combo_key, recipe_id, combo_name, variant_type, items_json,
-                total_cost, normal_selling_price, suggested_combo_price, custom_combo_price,
-                discount_amount, discount_pct, expected_profit, expected_expiry_loss_avoided,
-                baseline_expected_profit, combo_expected_profit, expected_financial_benefit,
-                expected_sales_probability, expected_unsold_qty, estimated_sellable_combos,
-                expiry_risk_count, priority_score, recommendation_reason, analysis_json,
-                status, window_days, earliest_expiry_date, notes, created_at, updated_at,
-                approved_at, activated_at
-            FROM recipe_combos;
-            DROP TABLE recipe_combos;
-            ALTER TABLE recipe_combos_new RENAME TO recipe_combos;
-
-            CREATE TABLE alerts_new (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                store_id INTEGER NOT NULL DEFAULT {default_store_id},
-                alert_type TEXT NOT NULL,
-                severity TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
-                title TEXT NOT NULL,
-                message TEXT NOT NULL,
-                product_id INTEGER,
-                batch_id INTEGER,
-                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'acknowledged', 'resolved')),
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                resolved_at TEXT,
-                FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE,
-                FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
-                FOREIGN KEY (batch_id) REFERENCES batches(id) ON DELETE SET NULL
-            );
-            INSERT INTO alerts_new (
-                id, store_id, alert_type, severity, title, message, product_id, batch_id, status, created_at, resolved_at
-            )
-            SELECT
-                id, {default_store_id}, alert_type, severity, title, message, product_id, batch_id, status, created_at, resolved_at
-            FROM alerts;
-            DROP TABLE alerts;
-            ALTER TABLE alerts_new RENAME TO alerts;
-
-            CREATE TABLE agent_runs_new (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                store_id INTEGER NOT NULL DEFAULT {default_store_id},
-                workflow_name TEXT NOT NULL,
-                goal TEXT NOT NULL,
-                status TEXT NOT NULL,
-                steps_json TEXT NOT NULL,
-                summary TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE
-            );
-            INSERT INTO agent_runs_new (id, store_id, workflow_name, goal, status, steps_json, summary, created_at)
-            SELECT id, {default_store_id}, workflow_name, goal, status, steps_json, summary, created_at FROM agent_runs;
-            DROP TABLE agent_runs;
-            ALTER TABLE agent_runs_new RENAME TO agent_runs;
-            """
-        )
-        conn.executescript(INDEX_SQL)
-        fk_errors = conn.execute("PRAGMA foreign_key_check;").fetchall()
-        if fk_errors:
-            raise RuntimeError(f"Foreign key check failed during migration: {[dict(r) for r in fk_errors]}")
-    finally:
-        conn.execute("PRAGMA foreign_keys = ON;")
-
-    return default_store_id
-
-
 def init_db(db_path: Optional[Path] = None, seed: bool = True) -> None:
-    """Initialize SQLite3 tables, run idempotent multi-store migration, and seed default demo store."""
+    """Initialize SQLite3 tables, migrate legacy US seed rows if found, and populate Vijayawada data."""
     with db_session(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
         _ensure_batch_columns(conn)
         _ensure_recipe_columns(conn)
-        default_store_id = _migrate_to_multi_store(conn)
         if seed:
-            _migrate_legacy_us_seed_if_present(conn, store_id=default_store_id)
+            _migrate_legacy_us_seed_if_present(conn)
             existing = conn.execute("SELECT COUNT(*) AS cnt FROM products").fetchone()["cnt"]
             if existing == 0:
-                _seed_initial_data(conn, store_id=default_store_id)
+                _seed_initial_data(conn)
 
 
-def _migrate_legacy_us_seed_if_present(conn: sqlite3.Connection, store_id: int = 1) -> None:
+def _migrate_legacy_us_seed_if_present(conn: sqlite3.Connection) -> None:
     """Replace legacy US seed products/recipes/transactions while preserving user-created products."""
-    rows = conn.execute("SELECT id, sku FROM products WHERE store_id = ?", (store_id,)).fetchall()
+    rows = conn.execute("SELECT id, sku FROM products").fetchall()
     legacy_ids = [r["id"] for r in rows if r["sku"] in LEGACY_US_SKUS]
     if not legacy_ids:
         return
 
     placeholders = ",".join("?" for _ in legacy_ids)
+    # Remove legacy seed products (cascades to their batches & recipe_ingredients)
+    conn.execute(f"DELETE FROM products WHERE id IN ({placeholders})", legacy_ids)
+
+    # Clean up legacy US recipes, transactions, alerts, and agent runs
     conn.execute(
-        f"DELETE FROM products WHERE store_id = ? AND id IN ({placeholders})",
-        [store_id, *legacy_ids],
-    )
-    conn.execute(
-        "DELETE FROM recipes WHERE store_id = ? AND name IN (?, ?, ?, ?)",
+        "DELETE FROM recipes WHERE name IN (?, ?, ?, ?)",
         (
-            store_id,
             "Caprese Pasta",
             "Avocado Egg Sourdough Toast",
             "Banana Oat Yogurt Bowl",
             "Morning Cafe & Toast Combo",
         ),
     )
-    conn.execute("DELETE FROM transactions WHERE store_id = ?", (store_id,))
-    conn.execute("DELETE FROM alerts WHERE store_id = ?", (store_id,))
-    conn.execute("DELETE FROM agent_runs WHERE store_id = ?", (store_id,))
+    conn.execute("DELETE FROM transactions")
+    conn.execute("DELETE FROM alerts")
+    conn.execute("DELETE FROM agent_runs")
 
-    _seed_initial_data(conn, store_id=store_id)
+    # Seed localized Vijayawada data (preserving any user-created products untouched)
+    _seed_initial_data(conn)
 
 
-def _seed_initial_data(conn: sqlite3.Connection, store_id: int = 1) -> None:
+def _seed_initial_data(conn: sqlite3.Connection) -> None:
     today = ist_today()
 
+    # Illustrative sample grocery products & pricing for Vijayawada, Andhra Pradesh (INR)
     products = [
         # Rice and Grains
         ("SKU-RICE-SM01", "Sona Masoori Rice", "Rice and Grains", "kg", 62.00, 48.00, 30, 365, "Aged Kurnool/Krishna Sona Masoori rice (sample price)"),
@@ -661,21 +328,20 @@ def _seed_initial_data(conn: sqlite3.Connection, store_id: int = 1) -> None:
         conn.execute(
             """
             INSERT OR IGNORE INTO products (
-                store_id, sku, name, category, unit, unit_price, cost_price,
+                sku, name, category, unit, unit_price, cost_price,
                 reorder_level, default_shelf_life_days, description
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (store_id, *row),
+            row,
         )
 
-    prod_rows = conn.execute(
-        "SELECT id, sku, cost_price FROM products WHERE store_id = ?",
-        (store_id,),
-    ).fetchall()
+    prod_rows = conn.execute("SELECT id, sku, cost_price FROM products").fetchall()
     sku_to_id = {r["sku"]: r["id"] for r in prod_rows}
     sku_to_cost = {r["sku"]: r["cost_price"] for r in prod_rows}
 
+    # Illustrative batches with realistic shelf lives & Vijayawada/AP demonstration suppliers
     batches = [
+        # Short shelf life: Dairy, Bakery, Idli/Dosa Batter, Fresh Produce
         (sku_to_id["SKU-DRY-MLK01"], "B-MLK-001", 10, 24, (today - timedelta(days=1)).isoformat(), today.isoformat(), "Local Dairy Distributor", sku_to_cost["SKU-DRY-MLK01"], "Expiring Today — front shelf FEFO"),
         (sku_to_id["SKU-DRY-MLK01"], "B-MLK-002", 12, 20, today.isoformat(), (today + timedelta(days=1)).isoformat(), "Local Dairy Distributor", sku_to_cost["SKU-DRY-MLK01"], "Expires Tomorrow — morning arrival"),
         (sku_to_id["SKU-DRY-CRD01"], "B-CRD-001", 14, 24, (today - timedelta(days=2)).isoformat(), (today + timedelta(days=1)).isoformat(), "Local Dairy Distributor", sku_to_cost["SKU-DRY-CRD01"], "Short shelf life curd packets"),
@@ -689,6 +355,8 @@ def _seed_initial_data(conn: sqlite3.Connection, store_id: int = 1) -> None:
         (sku_to_id["SKU-VEG-OKR01"], "B-OKR-001", 12, 15, (today - timedelta(days=2)).isoformat(), (today + timedelta(days=2)).isoformat(), "Krishna District Vegetable Suppliers", sku_to_cost["SKU-VEG-OKR01"], "Fresh crate"),
         (sku_to_id["SKU-FRU-BAN01"], "B-BAN-001", 10, 18, (today - timedelta(days=2)).isoformat(), (today + timedelta(days=2)).isoformat(), "Local Fruit Wholesale Market", sku_to_cost["SKU-FRU-BAN01"], "Ripe Chakkarakeli bananas"),
         (sku_to_id["SKU-FRU-MAN01"], "B-MAN-001", 15, 22, (today - timedelta(days=2)).isoformat(), (today + timedelta(days=3)).isoformat(), "Local Fruit Wholesale Market", sku_to_cost["SKU-FRU-MAN01"], "Seasonal Banganapalli mangoes"),
+
+        # Medium & Long shelf life: Rice, Dals, Oils, Spices, Packaged, Regional
         (sku_to_id["SKU-RICE-SM01"], "B-RICE-001", 65, 80, (today - timedelta(days=15)).isoformat(), (today + timedelta(days=320)).isoformat(), "Vijayawada Wholesale Rice Suppliers", sku_to_cost["SKU-RICE-SM01"], "Main grain bay"),
         (sku_to_id["SKU-RICE-BS01"], "B-BAS-001", 25, 30, (today - timedelta(days=10)).isoformat(), (today + timedelta(days=340)).isoformat(), "Vijayawada Wholesale Rice Suppliers", sku_to_cost["SKU-RICE-BS01"], "Grain bay"),
         (sku_to_id["SKU-RICE-ID01"], "B-IDR-001", 30, 35, (today - timedelta(days=12)).isoformat(), (today + timedelta(days=330)).isoformat(), "Vijayawada Wholesale Rice Suppliers", sku_to_cost["SKU-RICE-ID01"], "Grain bay"),
@@ -739,56 +407,68 @@ def _seed_initial_data(conn: sqlite3.Connection, store_id: int = 1) -> None:
         conn.execute(
             """
             INSERT OR IGNORE INTO batches (
-                store_id, product_id, batch_code, quantity, initial_quantity,
+                product_id, batch_code, quantity, initial_quantity,
                 arrival_date, expiry_date, supplier, cost_per_unit, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (store_id, *b),
+            b,
         )
 
+    # Realistic Vijayawada grocery shopping baskets for Market Basket Analysis (support >= 15%)
     baskets = [
+        # Idli Batter -> Sambar Ingredients (Toor Dal, Drumstick, Tamarind)
         ["SKU-REG-IDL01", "SKU-DAL-TO01", "SKU-VEG-DRM01", "SKU-ESS-TAM01"],
         ["SKU-REG-IDL01", "SKU-DAL-TO01", "SKU-VEG-DRM01", "SKU-ESS-TAM01"],
         ["SKU-REG-IDL01", "SKU-DAL-TO01", "SKU-VEG-DRM01"],
         ["SKU-REG-IDL01", "SKU-DAL-TO01", "SKU-ESS-TAM01"],
+
+        # Dosa Batter -> Groundnut Chutney Ingredients (Roasted Groundnuts, Green Chillies, Curry Leaves)
         ["SKU-REG-DOS01", "SKU-ESS-NUT01", "SKU-VEG-CHI01", "SKU-VEG-CUR01"],
         ["SKU-REG-DOS01", "SKU-ESS-NUT01", "SKU-VEG-CHI01", "SKU-VEG-CUR01"],
         ["SKU-REG-DOS01", "SKU-ESS-NUT01", "SKU-VEG-CHI01"],
         ["SKU-REG-DOS01", "SKU-ESS-NUT01", "SKU-VEG-CUR01"],
+
+        # Rice -> Toor Dal & Groundnut Oil -> Red Chilli Powder
         ["SKU-RICE-SM01", "SKU-DAL-TO01", "SKU-ESS-GNO01", "SKU-ESS-CHI01"],
         ["SKU-RICE-SM01", "SKU-DAL-TO01", "SKU-ESS-GNO01", "SKU-ESS-CHI01"],
         ["SKU-RICE-SM01", "SKU-DAL-TO01", "SKU-ESS-GNO01", "SKU-ESS-CHI01"],
         ["SKU-RICE-SM01", "SKU-DAL-TO01", "SKU-ESS-GNO01", "SKU-ESS-CHI01"],
+
+        # Tea Powder -> Biscuits & Amul Milk -> Bread
         ["SKU-ESS-TEA01", "SKU-PKG-BIS01", "SKU-DRY-MLK01", "SKU-PKG-BRD01"],
         ["SKU-ESS-TEA01", "SKU-PKG-BIS01", "SKU-DRY-MLK01", "SKU-PKG-BRD01"],
         ["SKU-ESS-TEA01", "SKU-PKG-BIS01", "SKU-DRY-MLK01", "SKU-PKG-BRD01"],
         ["SKU-ESS-TEA01", "SKU-PKG-BIS01", "SKU-DRY-MLK01", "SKU-PKG-BRD01"],
+
+        # Curd -> Bananas & Onions -> Tomatoes
         ["SKU-DRY-CRD01", "SKU-FRU-BAN01", "SKU-VEG-ONI01", "SKU-VEG-TOM01"],
         ["SKU-DRY-CRD01", "SKU-FRU-BAN01", "SKU-VEG-ONI01", "SKU-VEG-TOM01"],
         ["SKU-DRY-CRD01", "SKU-FRU-BAN01", "SKU-VEG-ONI01", "SKU-VEG-TOM01"],
         ["SKU-DRY-CRD01", "SKU-FRU-BAN01", "SKU-VEG-ONI01", "SKU-VEG-TOM01"],
+
+        # Mangoes -> Sugar (seasonal)
         ["SKU-FRU-MAN01", "SKU-ESS-SUG01", "SKU-DRY-MLK01"],
         ["SKU-FRU-MAN01", "SKU-ESS-SUG01", "SKU-DRY-MLK01"],
         ["SKU-FRU-MAN01", "SKU-ESS-SUG01"],
         ["SKU-FRU-MAN01", "SKU-ESS-SUG01"],
+
+        # Additional regional & staple baskets
         ["SKU-RICE-SM01", "SKU-REG-GON01", "SKU-REG-PAP01"],
         ["SKU-ATTA-01", "SKU-DRY-PAN01", "SKU-DRY-BUT01", "SKU-VEG-TOM01", "SKU-VEG-ONI01"],
     ]
 
-    price_rows = conn.execute(
-        "SELECT sku, unit_price FROM products WHERE store_id = ?",
-        (store_id,),
-    ).fetchall()
+    price_rows = conn.execute("SELECT sku, unit_price FROM products").fetchall()
     sku_to_price = {r["sku"]: r["unit_price"] for r in price_rows}
 
     for idx, skus in enumerate(baskets, start=1):
         pids = [sku_to_id[s] for s in skus]
         total = round(sum(sku_to_price[s] for s in skus), 2)
         conn.execute(
-            "INSERT OR IGNORE INTO transactions (store_id, transaction_code, items_json, total_amount) VALUES (?, ?, ?, ?)",
-            (store_id, f"TX-{idx:04d}", json.dumps(pids), total),
+            "INSERT OR IGNORE INTO transactions (transaction_code, items_json, total_amount) VALUES (?, ?, ?)",
+            (f"TX-{idx:04d}", json.dumps(pids), total),
         )
 
+    # Authentic Vijayawada / Andhra recipes for Recipe-Based Product Pairing
     recipes = [
         ("Vijayawada Idli & Sambar Combo", "Andhra", 25, "Steamed soft idlis served with hot drumstick & toor dal sambar.", "Steam idli batter; boil toor dal with drumsticks, tomatoes, tamarind extract, and temper with mustard seeds & curry leaves."),
         ("Crispy Dosa & Groundnut Chutney", "South Indian", 15, "Golden crispy dosa paired with roasted groundnut & green chilli chutney.", "Spread dosa batter on hot tawa with groundnut oil; blend roasted groundnuts, green chillies, and temper with mustard seeds & curry leaves."),
@@ -799,14 +479,11 @@ def _seed_initial_data(conn: sqlite3.Connection, store_id: int = 1) -> None:
     ]
     for r in recipes:
         conn.execute(
-            "INSERT OR IGNORE INTO recipes (store_id, name, cuisine, prep_time_minutes, description, instructions) VALUES (?, ?, ?, ?, ?, ?)",
-            (store_id, *r),
+            "INSERT OR IGNORE INTO recipes (name, cuisine, prep_time_minutes, description, instructions) VALUES (?, ?, ?, ?, ?)",
+            r,
         )
 
-    rec_map = {
-        r["name"]: r["id"]
-        for r in conn.execute("SELECT id, name FROM recipes WHERE store_id = ?", (store_id,)).fetchall()
-    }
+    rec_map = {r["name"]: r["id"] for r in conn.execute("SELECT id, name FROM recipes").fetchall()}
     ingredients = [
         (rec_map["Vijayawada Idli & Sambar Combo"], sku_to_id["SKU-REG-IDL01"], 1, "Packet", 0, json.dumps([sku_to_id["SKU-REG-DOS01"]])),
         (rec_map["Vijayawada Idli & Sambar Combo"], sku_to_id["SKU-DAL-TO01"], 0.5, "kg", 0, json.dumps([sku_to_id["SKU-DAL-MO01"]])),

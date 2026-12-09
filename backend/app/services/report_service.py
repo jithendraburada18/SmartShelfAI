@@ -1,4 +1,4 @@
-"""Module 10: Reports and Analytics service (tenant-isolated by store_id)."""
+"""Module 10: Reports and Analytics service."""
 
 import csv
 import io
@@ -11,13 +11,11 @@ from app.services.mba_service import run_market_basket_analysis
 from app.services.product_service import list_products
 
 
-def get_overview_report(conn: sqlite3.Connection, store_id: int) -> Dict[str, Any]:
-    products = list_products(conn, store_id=store_id)
-    expiry = get_expiry_and_wastage(conn, store_id=store_id, warning_days=3)
-    mba = run_market_basket_analysis(
-        conn, store_id=store_id, algorithm="fpgrowth", min_support=0.15, min_confidence=0.5
-    )
-    active_alerts = list_alerts(conn, store_id=store_id, status_filter="active")
+def get_overview_report(conn: sqlite3.Connection) -> Dict[str, Any]:
+    products = list_products(conn)
+    expiry = get_expiry_and_wastage(conn, warning_days=3)
+    mba = run_market_basket_analysis(conn, algorithm="fpgrowth", min_support=0.15, min_confidence=0.5)
+    active_alerts = list_alerts(conn, status_filter="active")
 
     total_units = sum(p["total_stock"] for p in products)
     total_retail_value = round(sum(p["total_stock"] * p["unit_price"] for p in products), 2)
@@ -36,8 +34,7 @@ def get_overview_report(conn: sqlite3.Connection, store_id: int) -> Dict[str, An
         )
 
     tx_stats = conn.execute(
-        "SELECT COUNT(*) AS count, COALESCE(SUM(total_amount), 0) AS revenue FROM transactions WHERE store_id = ?",
-        (store_id,),
+        "SELECT COUNT(*) AS count, COALESCE(SUM(total_amount), 0) AS revenue FROM transactions"
     ).fetchone()
 
     return {
@@ -63,8 +60,8 @@ def get_overview_report(conn: sqlite3.Connection, store_id: int) -> Dict[str, An
     }
 
 
-def export_inventory_csv(conn: sqlite3.Connection, store_id: int) -> str:
-    products: List[Dict[str, Any]] = list_products(conn, store_id=store_id)
+def export_inventory_csv(conn: sqlite3.Connection) -> str:
+    products: List[Dict[str, Any]] = list_products(conn)
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(

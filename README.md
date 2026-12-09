@@ -74,51 +74,20 @@ npm --prefix frontend run build
 
 ## Deployment
 
+### Frontend on Vercel
+- Set **Root Directory** to `frontend`
+- Build Command: `npm run build`
+- Output Directory: `dist`
+- Environment Variable: `VITE_API_BASE_URL=https://your-backend-host.example.com`
+- `frontend/vercel.json` handles SPA rewrites.
+
 ### Backend on Gunicorn-Compatible Linux Hosting (Render / Railway / VPS)
 - Set **Root Directory** to `backend`
 - Start Command (also in `backend/Procfile`):
   ```bash
   gunicorn -c gunicorn.conf.py app.main:app
   ```
-- Required Environment Variables:
+- Environment Variables:
   - `GROQ_API_KEY=<your_groq_key>`
-  - `GROQ_MODEL=llama-3.3-70b-versatile`
-  - `HF_EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2`
   - `CORS_ORIGINS=https://your-vercel-app.vercel.app`
   - `DATABASE_PATH=./data/smartshelf.db`
-  - `ENVIRONMENT=production`
-  - `FIREBASE_PROJECT_ID=<your_firebase_project_id>`
-  - `FIREBASE_SERVICE_ACCOUNT_JSON=<full_service_account_json_or_base64>`
-
-### Frontend on Vercel
-- Set **Root Directory** to `frontend`
-- Build Command: `npm run build`
-- Output Directory: `dist`
-- Required Environment Variables:
-  - `VITE_API_BASE_URL=https://your-backend-host.example.com`
-  - `VITE_FIREBASE_API_KEY=<firebase_web_api_key>`
-  - `VITE_FIREBASE_AUTH_DOMAIN=<project_id>.firebaseapp.com`
-  - `VITE_FIREBASE_PROJECT_ID=<firebase_project_id>`
-  - `VITE_FIREBASE_APP_ID=<firebase_web_app_id>`
-- `frontend/vercel.json` handles SPA rewrites.
-
----
-
-## Firebase Authentication & Multi-Store Setup
-
-1. Create a Firebase project in the Firebase Console and register a Web App (`SmartShelf AI`) to obtain `VITE_FIREBASE_*` config values.
-2. Under **Authentication → Sign-in method**, enable **Google** and **Email/Password**.
-3. Under **Authentication → Settings → Authorized domains**, add `localhost`, `127.0.0.1`, and your Vercel domain (`smart-shelf-ai-ruddy.vercel.app` and preview URLs).
-4. In **Project Settings → Service accounts**, generate a private key JSON and place its contents (or base64 string) into `FIREBASE_SERVICE_ACCOUNT_JSON` on Render. Never commit this file to Git.
-
----
-
-## SQLite3 Database Backup Before Migration
-
-Always create a timestamped backup of `backend/data/smartshelf.db` before running the multi-store schema migration on an existing database:
-
-```powershell
-Copy-Item SmartShelfAI\backend\data\smartshelf.db "SmartShelfAI\backend\data\smartshelf.db.bak_$(Get-Date -Format 'yyyyMMdd_HHmmss')"
-```
-
-On first startup (`init_db`), existing rows without a `store_id` are preserved and idempotently assigned to the default demo store (`Vijayawada Demo Supermarket`), while newly registered accounts automatically receive isolated store tenants.

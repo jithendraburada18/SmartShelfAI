@@ -1,4 +1,4 @@
-"""Module 3: Market Basket Analysis using Apriori / FP-Growth (tenant-isolated)."""
+"""Module 3: Market Basket Analysis using Apriori / FP-Growth."""
 
 import json
 import sqlite3
@@ -12,18 +12,14 @@ import pandas as pd
 from app.schemas import TransactionCreate
 
 
-def list_transactions(
-    conn: sqlite3.Connection,
-    store_id: int,
-    limit: int = 50,
-) -> List[Dict[str, Any]]:
+def list_transactions(conn: sqlite3.Connection, limit: int = 50) -> List[Dict[str, Any]]:
     rows = conn.execute(
-        "SELECT * FROM transactions WHERE store_id = ? ORDER BY id DESC LIMIT ?",
-        (store_id, limit),
+        "SELECT * FROM transactions ORDER BY id DESC LIMIT ?",
+        (limit,),
     ).fetchall()
     products = {
         r["id"]: r["name"]
-        for r in conn.execute("SELECT id, name FROM products WHERE store_id = ?", (store_id,)).fetchall()
+        for r in conn.execute("SELECT id, name FROM products").fetchall()
     }
     result = []
     for row in rows:
@@ -43,14 +39,13 @@ def list_transactions(
 
 def record_transaction(
     conn: sqlite3.Connection,
-    store_id: int,
     payload: TransactionCreate,
 ) -> Dict[str, Any]:
     unique_ids = list(dict.fromkeys(payload.product_ids))
     placeholders = ",".join("?" for _ in unique_ids)
     rows = conn.execute(
-        f"SELECT id, name, unit_price FROM products WHERE store_id = ? AND id IN ({placeholders})",
-        [store_id, *unique_ids],
+        f"SELECT id, name, unit_price FROM products WHERE id IN ({placeholders})",
+        unique_ids,
     ).fetchall()
 
     if len(rows) != len(unique_ids):
@@ -62,21 +57,12 @@ def record_transaction(
         )
 
     total = round(sum(float(r["unit_price"]) for r in rows), 2)
-    next_num = conn.execute(
-        "SELECT COUNT(*) + 1 AS n FROM transactions WHERE store_id = ?",
-        (store_id,),
-    ).fetchone()["n"]
+    next_num = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 AS n FROM transactions").fetchone()["n"]
     code = f"TX-{next_num:04d}"
-    while conn.execute(
-        "SELECT 1 FROM transactions WHERE store_id = ? AND transaction_code = ?",
-        (store_id, code),
-    ).fetchone():
-        next_num += 1
-        code = f"TX-{next_num:04d}"
 
     cur = conn.execute(
-        "INSERT INTO transactions (store_id, transaction_code, items_json, total_amount) VALUES (?, ?, ?, ?)",
-        (store_id, code, json.dumps(unique_ids), total),
+        "INSERT INTO transactions (transaction_code, items_json, total_amount) VALUES (?, ?, ?)",
+        (code, json.dumps(unique_ids), total),
     )
     conn.commit()
     return {
@@ -90,21 +76,14 @@ def record_transaction(
 
 def run_market_basket_analysis(
     conn: sqlite3.Connection,
-    store_id: int,
     algorithm: str = "fpgrowth",
     min_support: float = 0.15,
     min_confidence: float = 0.5,
 ) -> Dict[str, Any]:
-    tx_rows = conn.execute(
-        "SELECT items_json FROM transactions WHERE store_id = ?",
-        (store_id,),
-    ).fetchall()
+    tx_rows = conn.execute("SELECT items_json FROM transactions").fetchall()
     products = {
         r["id"]: {"id": r["id"], "name": r["name"], "sku": r["sku"], "category": r["category"]}
-        for r in conn.execute(
-            "SELECT id, name, sku, category FROM products WHERE store_id = ?",
-            (store_id,),
-        ).fetchall()
+        for r in conn.execute("SELECT id, name, sku, category FROM products").fetchall()
     }
 
     baskets: List[List[str]] = []
